@@ -1,0 +1,11 @@
+# 학습용 설정. #11, #12는 H2(MySQL 모드)로 진행하고,
+# 락 동작 비교(#13)는 실제 MySQL(InnoDB)로 바꿔서 실험한다.
+spring:
+  datasource:
+    url: jdbc:h2:mem:ledger;MODE=MySQL;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: true

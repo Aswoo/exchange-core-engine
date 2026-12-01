@@ -1,0 +1,15 @@
+# Obsidian 개인 설정 (공유할 설정만 선별해서 커밋)
+docs/.obsidian/workspace.json
+docs/.obsidian/workspaces.json
+docs/.obsidian/cache
+docs/.trash/
+
+# Gradle / IDE
+.gradle/
+build/
+.idea/
+*.iml
+out/
+
+# OS
+.DS_Store

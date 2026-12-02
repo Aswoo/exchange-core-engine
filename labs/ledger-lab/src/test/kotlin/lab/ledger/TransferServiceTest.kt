@@ -35,8 +35,10 @@ class TransferServiceTest @Autowired constructor(
     fun setUp() {
         entries.deleteAll()
         accounts.deleteAll()
-        from = accounts.save(Account(balance = 1_000))
-        to = accounts.save(Account(balance = 250))
+        from = accounts.findById(transfers.openAccount()).orElseThrow()
+        to = accounts.findById(transfers.openAccount()).orElseThrow()
+        transfers.deposit(from.id!!, 1_000)
+        transfers.deposit(to.id!!, 250)
     }
 
     @Test
@@ -49,26 +51,30 @@ class TransferServiceTest @Autowired constructor(
 
     @Test
     fun `one transfer creates two entries whose amounts sum to zero`() {
+        val before = entries.count()
         transfers.transfer(from.id!!, to.id!!, 300)
 
-        val saved = entries.findAll()
+        val saved = entries.findAll().filter { it.type == LedgerEntryType.TRANSFER }
         assertEquals(2, saved.size)
         assertEquals(0L, saved.sumOf { it.amount })
+        assertEquals(before + 2, entries.count())
     }
 
     @Test
     fun `insufficient funds rolls back balances and ledger entries`() {
+        val entryCountBefore = entries.count()
         assertThrows(InsufficientFundsException::class.java) {
             transfers.transfer(from.id!!, to.id!!, 1_001)
         }
 
         assertEquals(1_000, balance(from.id!!))
         assertEquals(250, balance(to.id!!))
-        assertEquals(0, entries.count())
+        assertEquals(entryCountBefore, entries.count())
     }
 
     @Test
     fun `failure after ledger save rolls back balances and ledger entries`() {
+        val entryCountBefore = entries.count()
         val injectedFailure = IllegalStateException("injected failure after ledger save")
         // Keep this test focused on the service transaction; without an outer transaction,
         // the repository's pessimistic-lock query itself would fail before reaching the write.
@@ -91,39 +97,42 @@ class TransferServiceTest @Autowired constructor(
 
         assertEquals(1_000, balance(from.id!!))
         assertEquals(250, balance(to.id!!))
-        assertEquals(0, entries.count())
+        assertEquals(entryCountBefore, entries.count())
     }
 
     @Test
     fun `non positive amounts are rejected`() {
+        val entryCountBefore = entries.count()
         for (amount in listOf(0L, -1L)) {
             assertThrows(InvalidTransferException::class.java) {
                 transfers.transfer(from.id!!, to.id!!, amount)
             }
         }
-        assertEquals(0, entries.count())
+        assertEquals(entryCountBefore, entries.count())
     }
 
     @Test
     fun `transfers to the same account are rejected`() {
+        val entryCountBefore = entries.count()
         assertThrows(InvalidTransferException::class.java) {
             transfers.transfer(from.id!!, from.id!!, 100)
         }
 
         assertEquals(1_000, balance(from.id!!))
-        assertEquals(0, entries.count())
+        assertEquals(entryCountBefore, entries.count())
     }
 
     @Test
     fun `total balance is preserved across multiple transfers`() {
-        val third = accounts.save(Account(balance = 500))
-        val totalBefore = accounts.findAll().sumOf { it.balance }
+        val third = accounts.findById(transfers.openAccount()).orElseThrow()
+        transfers.deposit(third.id!!, 500)
+        val totalBefore = accounts.findAll().sumOf { it.availableBalance + it.frozenBalance }
 
         transfers.transfer(from.id!!, to.id!!, 300)
         transfers.transfer(to.id!!, third.id!!, 125)
         transfers.transfer(third.id!!, from.id!!, 75)
 
-        assertEquals(totalBefore, accounts.findAll().sumOf { it.balance })
+        assertEquals(totalBefore, accounts.findAll().sumOf { it.availableBalance + it.frozenBalance })
         assertEquals(775, balance(from.id!!))
         assertEquals(425, balance(to.id!!))
         assertEquals(550, balance(third.id!!))

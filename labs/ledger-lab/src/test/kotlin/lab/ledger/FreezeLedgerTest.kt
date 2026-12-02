@@ -115,6 +115,21 @@ class FreezeLedgerTest @Autowired constructor(
     }
 
     @Test
+    fun `release order rejects funds already released through account path`() {
+        transfers.deposit(accountId, 100)
+        transfers.freezeOrder("order-mixed-release", accountId, 60)
+        transfers.release(accountId, 60)
+
+        assertThrows(InsufficientFrozenFundsException::class.java) {
+            transfers.releaseOrder("order-mixed-release")
+        }
+
+        assertEquals(100, account(accountId).availableBalance)
+        assertEquals(0, account(accountId).frozenBalance)
+        assertLedgerInvariants()
+    }
+
+    @Test
     fun `fully settled order becomes terminal`() {
         transfers.deposit(accountId, 100)
         transfers.freezeOrder("order-settle", accountId, 60)

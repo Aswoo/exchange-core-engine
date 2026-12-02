@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -12,63 +14,105 @@ import org.springframework.boot.test.context.SpringBootTest
 class FreezeLedgerTest @Autowired constructor(
     private val accounts: AccountRepository,
     private val entries: LedgerEntryRepository,
-    private val reservations: OrderReservationRepository,
     private val transfers: TransferService,
 ) {
-    private var accountId: Long = 0
+    private var fromId: Long = 0
+    private var toId: Long = 0
 
     @BeforeEach
     fun setUp() {
         entries.deleteAll()
-        reservations.deleteAll()
         accounts.deleteAll()
-        accountId = transfers.openAccount()
+        fromId = transfers.openAccount()
+        toId = transfers.openAccount()
     }
 
     @Test
     fun `new account starts at zero and deposit records balanced entries`() {
-        assertEquals(0, account(accountId).availableBalance)
-        assertEquals(0, account(accountId).frozenBalance)
+        assertEquals(0, account(fromId).availableBalance)
+        assertEquals(0, account(fromId).frozenBalance)
         assertEquals(0, entries.count())
 
-        transfers.deposit(accountId, 100)
+        transfers.deposit(fromId, 100)
 
         val depositEntries = entries.findAll().filter { it.type == LedgerEntryType.DEPOSIT }
         assertEquals(2, depositEntries.size)
         assertEquals(0L, depositEntries.sumOf { it.amount })
-        assertEquals(100, account(accountId).availableBalance)
+        assertEquals(100, account(fromId).availableBalance)
         val external = accounts.findByExternalRole(Account.EXTERNAL_ROLE)!!
         assertEquals(-100, external.availableBalance)
         assertLedgerInvariants()
     }
 
+    @ParameterizedTest
+    @ValueSource(longs = [0, -1])
+    fun `deposit rejects non positive amounts`(amount: Long) {
+        assertThrows(InvalidTransferException::class.java) {
+            transfers.deposit(fromId, amount)
+        }
+        assertEquals(0, account(fromId).availableBalance)
+        assertEquals(0, entries.count())
+        assertLedgerInvariants()
+    }
+
     @Test
     fun `freeze and release move funds between balances without ledger entries`() {
-        transfers.deposit(accountId, 100)
+        transfers.deposit(fromId, 100)
         val entriesAfterDeposit = entries.count()
 
-        transfers.freeze(accountId, 70)
-        assertEquals(30, account(accountId).availableBalance)
-        assertEquals(70, account(accountId).frozenBalance)
+        transfers.freeze(fromId, 70)
+        assertEquals(30, account(fromId).availableBalance)
+        assertEquals(70, account(fromId).frozenBalance)
         assertEquals(entriesAfterDeposit, entries.count())
 
-        transfers.release(accountId, 20)
-        assertEquals(50, account(accountId).availableBalance)
-        assertEquals(50, account(accountId).frozenBalance)
+        transfers.release(fromId, 20)
+        assertEquals(50, account(fromId).availableBalance)
+        assertEquals(50, account(fromId).frozenBalance)
         assertEquals(entriesAfterDeposit, entries.count())
         assertLedgerInvariants()
     }
 
     @Test
-    fun `settle consumes frozen funds and records balanced entries`() {
-        transfers.deposit(accountId, 100)
-        transfers.freeze(accountId, 80)
+    fun `freezing more than available funds is rejected without changing state`() {
+        transfers.deposit(fromId, 25)
+        val entriesBefore = entries.count()
+
+        assertThrows(InsufficientFundsException::class.java) {
+            transfers.freeze(fromId, 26)
+        }
+
+        assertEquals(25, account(fromId).availableBalance)
+        assertEquals(0, account(fromId).frozenBalance)
+        assertEquals(entriesBefore, entries.count())
+        assertLedgerInvariants()
+    }
+
+    @Test
+    fun `releasing the same frozen amount twice cannot make available negative funds`() {
+        transfers.deposit(fromId, 100)
+        transfers.freeze(fromId, 60)
+        transfers.release(fromId, 60)
+
+        assertThrows(InsufficientFrozenFundsException::class.java) {
+            transfers.release(fromId, 60)
+        }
+
+        assertEquals(100, account(fromId).availableBalance)
+        assertEquals(0, account(fromId).frozenBalance)
+        assertLedgerInvariants()
+    }
+
+    @Test
+    fun `settle reduces frozen funds and credits the destination account`() {
+        transfers.deposit(fromId, 100)
+        transfers.freeze(fromId, 80)
         val countBeforeSettlement = entries.count()
 
-        transfers.settle(accountId, 30)
+        transfers.settle(fromId, toId, 30)
 
-        assertEquals(20, account(accountId).availableBalance)
-        assertEquals(50, account(accountId).frozenBalance)
+        assertEquals(20, account(fromId).availableBalance)
+        assertEquals(50, account(fromId).frozenBalance)
+        assertEquals(30, account(toId).availableBalance)
         val settlementEntries = entries.findAll().filter { it.type == LedgerEntryType.SETTLEMENT }
         assertEquals(2, settlementEntries.size)
         assertEquals(0L, settlementEntries.sumOf { it.amount })
@@ -77,90 +121,59 @@ class FreezeLedgerTest @Autowired constructor(
     }
 
     @Test
-    fun `freezing more than available funds is rejected without changing state`() {
-        transfers.deposit(accountId, 25)
+    fun `release and settle reject amounts beyond frozen funds`() {
+        transfers.deposit(fromId, 40)
+        transfers.freeze(fromId, 10)
         val entriesBefore = entries.count()
 
-        assertThrows(InsufficientFundsException::class.java) {
-            transfers.freeze(accountId, 26)
+        assertThrows(InsufficientFrozenFundsException::class.java) {
+            transfers.release(fromId, 11)
         }
-        assertThrows(InsufficientFundsException::class.java) {
-            transfers.freezeOrder("order-too-large", accountId, 26)
+        assertThrows(InsufficientFrozenFundsException::class.java) {
+            transfers.settle(fromId, toId, 11)
         }
 
-        assertEquals(25, account(accountId).availableBalance)
-        assertEquals(0, account(accountId).frozenBalance)
+        assertEquals(30, account(fromId).availableBalance)
+        assertEquals(10, account(fromId).frozenBalance)
+        assertEquals(0, account(toId).availableBalance)
         assertEquals(entriesBefore, entries.count())
         assertLedgerInvariants()
     }
 
     @Test
-    fun `released order is terminal and cannot be frozen or settled again`() {
-        transfers.deposit(accountId, 100)
-        transfers.freezeOrder("order-release", accountId, 60)
-        val entriesBeforeRelease = entries.count()
+    fun `mixed freeze release settle transfer and deposit preserve all invariants`() {
+        transfers.deposit(fromId, 100)
+        transfers.deposit(toId, 50)
+        transfers.freeze(fromId, 60)
+        transfers.release(fromId, 20)
+        transfers.settle(fromId, toId, 30)
+        transfers.transfer(toId, fromId, 20)
 
-        transfers.releaseOrder("order-release")
-
-        assertEquals(100, account(accountId).availableBalance)
-        assertEquals(0, account(accountId).frozenBalance)
-        assertEquals(entriesBeforeRelease, entries.count())
-        assertThrows(ReservationAlreadyExistsException::class.java) {
-            transfers.freezeOrder("order-release", accountId, 10)
-        }
-        assertThrows(TerminalOrderException::class.java) {
-            transfers.settleOrder("order-release", 1)
-        }
+        assertEquals(80, account(fromId).availableBalance)
+        assertEquals(10, account(fromId).frozenBalance)
+        assertEquals(60, account(toId).availableBalance)
         assertLedgerInvariants()
     }
 
     @Test
-    fun `release order rejects funds already released through account path`() {
-        transfers.deposit(accountId, 100)
-        transfers.freezeOrder("order-mixed-release", accountId, 60)
-        transfers.release(accountId, 60)
-
-        assertThrows(InsufficientFrozenFundsException::class.java) {
-            transfers.releaseOrder("order-mixed-release")
+    fun `unknown account is rejected`() {
+        assertThrows(AccountNotFoundException::class.java) {
+            transfers.freeze(Long.MAX_VALUE, 1)
         }
-
-        assertEquals(100, account(accountId).availableBalance)
-        assertEquals(0, account(accountId).frozenBalance)
-        assertLedgerInvariants()
+        assertEquals(0, entries.count())
     }
 
     @Test
-    fun `fully settled order becomes terminal`() {
-        transfers.deposit(accountId, 100)
-        transfers.freezeOrder("order-settle", accountId, 60)
-
-        transfers.settleOrder("order-settle", 30)
-        assertEquals(30, account(accountId).frozenBalance)
-        transfers.settleOrder("order-settle", 30)
-
-        assertEquals(0, account(accountId).frozenBalance)
-        assertEquals(40, account(accountId).availableBalance)
-        assertThrows(TerminalOrderException::class.java) {
-            transfers.releaseOrder("order-settle")
-        }
-        assertLedgerInvariants()
-    }
-
-    @Test
-    fun `release or settle beyond frozen funds is rejected`() {
-        transfers.deposit(accountId, 40)
-        transfers.freeze(accountId, 10)
+    fun `deposit overflow leaves account and ledger unchanged`() {
+        transfers.deposit(fromId, Long.MAX_VALUE)
         val entriesBefore = entries.count()
 
-        assertThrows(InsufficientFrozenFundsException::class.java) {
-            transfers.release(accountId, 11)
-        }
-        assertThrows(InsufficientFrozenFundsException::class.java) {
-            transfers.settle(accountId, 11)
+        assertThrows(ArithmeticException::class.java) {
+            transfers.deposit(fromId, 1)
         }
 
-        assertEquals(30, account(accountId).availableBalance)
-        assertEquals(10, account(accountId).frozenBalance)
+        assertEquals(Long.MAX_VALUE, account(fromId).availableBalance)
+        assertEquals(0, account(fromId).frozenBalance)
         assertEquals(entriesBefore, entries.count())
         assertLedgerInvariants()
     }
@@ -176,9 +189,9 @@ class FreezeLedgerTest @Autowired constructor(
         allAccounts.forEach { account ->
             val ledgerTotal = entryTotals[account.id] ?: 0L
             assertEquals(account.availableBalance + account.frozenBalance, ledgerTotal)
+            assertTrue(account.frozenBalance >= 0, "frozen balance must not be negative")
             if (!account.isExternal) {
-                assertTrue(account.availableBalance >= 0, "available balance must not be negative")
-                assertTrue(account.frozenBalance >= 0, "frozen balance must not be negative")
+                assertTrue(account.availableBalance >= 0, "customer available balance must not be negative")
             } else {
                 assertTrue(account.availableBalance <= 0, "external clearing balance must not be positive")
                 assertEquals(0, account.frozenBalance)

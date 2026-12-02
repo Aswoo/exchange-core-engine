@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.Mockito
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -76,20 +78,7 @@ class TransferServiceTest @Autowired constructor(
     fun `failure after ledger save rolls back balances and ledger entries`() {
         val entryCountBefore = entries.count()
         val injectedFailure = IllegalStateException("injected failure after ledger save")
-        // Keep this test focused on the service transaction; without an outer transaction,
-        // the repository's pessimistic-lock query itself would fail before reaching the write.
-        Mockito.doAnswer { invocation ->
-            accounts.findById(invocation.getArgument<Long>(0)).orElse(null)
-        }.`when`(accounts).findByIdForUpdate(Mockito.anyLong())
-        Mockito.doAnswer { invocation ->
-            val pendingEntries = invocation.getArgument<Iterable<LedgerEntry>>(0)
-            // REQUIRED joins the service transaction, or commits these rows if it is absent.
-            TransactionTemplate(transactionManager).executeWithoutResult {
-                pendingEntries.forEach(entityManager::persist)
-                entityManager.flush()
-            }
-            throw injectedFailure
-        }.`when`(entries).saveAll(Mockito.any<Iterable<LedgerEntry>>())
+        injectFailureAfterEntryWrite(injectedFailure)
 
         assertThrows(IllegalStateException::class.java) {
             transfers.transfer(from.id!!, to.id!!, 300)
@@ -101,12 +90,45 @@ class TransferServiceTest @Autowired constructor(
     }
 
     @Test
-    fun `non positive amounts are rejected`() {
+    fun `deposit failure after entry write rolls back balances and entries`() {
         val entryCountBefore = entries.count()
-        for (amount in listOf(0L, -1L)) {
-            assertThrows(InvalidTransferException::class.java) {
-                transfers.transfer(from.id!!, to.id!!, amount)
-            }
+        val externalId = accounts.findByExternalRole(Account.EXTERNAL_ROLE)!!.id!!
+        val injectedFailure = IllegalStateException("injected failure after deposit entries")
+        injectFailureAfterEntryWrite(injectedFailure)
+
+        assertThrows(IllegalStateException::class.java) {
+            transfers.deposit(from.id!!, 40)
+        }
+
+        assertEquals(1_000, balance(from.id!!))
+        assertEquals(250, balance(to.id!!))
+        assertEquals(-1_250, balance(externalId))
+        assertEquals(entryCountBefore, entries.count())
+    }
+
+    @Test
+    fun `settlement failure after entry write rolls back balances and entries`() {
+        transfers.freeze(from.id!!, 300)
+        val entryCountBefore = entries.count()
+        val injectedFailure = IllegalStateException("injected failure after settlement entries")
+        injectFailureAfterEntryWrite(injectedFailure)
+
+        assertThrows(IllegalStateException::class.java) {
+            transfers.settle(from.id!!, to.id!!, 100)
+        }
+
+        assertEquals(700, balance(from.id!!))
+        assertEquals(300, accounts.findById(from.id!!).orElseThrow().frozenBalance)
+        assertEquals(250, balance(to.id!!))
+        assertEquals(entryCountBefore, entries.count())
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = [0, -1])
+    fun `non positive amounts are rejected`(amount: Long) {
+        val entryCountBefore = entries.count()
+        assertThrows(InvalidTransferException::class.java) {
+            transfers.transfer(from.id!!, to.id!!, amount)
         }
         assertEquals(entryCountBefore, entries.count())
     }
@@ -139,4 +161,20 @@ class TransferServiceTest @Autowired constructor(
     }
 
     private fun balance(id: Long): Long = accounts.findById(id).orElseThrow().balance
+
+    private fun injectFailureAfterEntryWrite(failure: RuntimeException) {
+        // Bypass the locking query so this test isolates the service transaction boundary.
+        Mockito.doAnswer { invocation ->
+            accounts.findById(invocation.getArgument<Long>(0)).orElse(null)
+        }.`when`(accounts).findByIdForUpdate(Mockito.anyLong())
+        Mockito.doAnswer { invocation ->
+            val pendingEntries = invocation.getArgument<Iterable<LedgerEntry>>(0)
+            // REQUIRED joins the service transaction, or commits these rows if it is absent.
+            TransactionTemplate(transactionManager).executeWithoutResult {
+                pendingEntries.forEach(entityManager::persist)
+                entityManager.flush()
+            }
+            throw failure
+        }.`when`(entries).saveAll(Mockito.any<Iterable<LedgerEntry>>())
+    }
 }

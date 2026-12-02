@@ -39,7 +39,7 @@ Ledger 행의 금액과 계좌 FK에는 `updatable = false`를 지정해 JPA가 
 
 고객 계좌는 새로 만들 때 available과 frozen이 모두 0입니다. 입금은 외부 clearing 계정에 `-amount`, 고객 계정에 `+amount`인 두 entry를 기록합니다. clearing 계정은 고객 자산과 반대 부호로 외부 자금 흐름을 나타내므로 음수 available 잔고를 허용합니다. 음수 금지 불변식은 고객 계좌의 available/frozen에 적용합니다.
 
-Freeze와 release는 같은 고객 계좌 안에서 available과 frozen 사이로 잔액을 옮깁니다. 계좌 총액이 바뀌지 않으므로 ledger entry는 만들지 않습니다. Settlement는 frozen 잔액을 차감하고 clearing 계정에 반대 방향 entry를 기록해 경제적 잔액 변화를 남깁니다.
+Freeze와 release는 같은 고객 계좌 안에서 available과 frozen 사이로 잔액을 옮깁니다. 계좌 총액이 바뀌지 않으므로 ledger entry는 만들지 않습니다. Settlement는 출발 계좌의 frozen 잔액을 차감하고 도착 계좌의 available 잔액을 늘리며, 두 계좌에 반대 부호 entry를 기록합니다.
 
 테스트는 각 계좌의 `available + frozen`이 해당 계좌의 entry 합과 같은지, clearing 계정을 포함한 전체 잔액 합이 0인지 확인합니다.
 

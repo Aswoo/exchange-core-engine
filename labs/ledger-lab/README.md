@@ -92,7 +92,7 @@ Ledger 사전 학습용 실습 모듈. 본 프로젝트의 모듈이 아니며 �
 
 ### 불변식 (테스트로 증명)
 
-- 모든 계좌에서 `available >= 0`, `frozen >= 0`
+- 모든 고객 계좌에서 `available >= 0`, `frozen >= 0`; 외부 clearing 계정은 반대 분개를 표현하므로 `available` 음수를 허용하고 `frozen`은 항상 0이다
 - **모든 계좌에서 `available + frozen == 그 계좌의 entry 합`** (대사)
 - **외부 계정을 포함한 전체 entry 합 == 0**
 

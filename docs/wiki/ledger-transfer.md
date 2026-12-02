@@ -35,6 +35,14 @@ Ledger 행의 금액과 계좌 FK에는 `updatable = false`를 지정해 JPA가 
 
 두 행 모두 `account_id` FK로 각 계좌와 연결됩니다. FK는 “이 계좌가 존재한다”는 참조 무결성을 보장하지만, 두 행의 합이 0인지 또는 이체 쌍이 항상 함께 저장되는지는 보장하지 않습니다. 그 불변식은 서비스 트랜잭션과 테스트가 담당합니다.
 
+## Available / frozen과 외부 계정
+
+고객 계좌는 새로 만들 때 available과 frozen이 모두 0입니다. 입금은 외부 clearing 계정에 `-amount`, 고객 계정에 `+amount`인 두 entry를 기록합니다. clearing 계정은 고객 자산과 반대 부호로 외부 자금 흐름을 나타내므로 음수 available 잔고를 허용합니다. 음수 금지 불변식은 고객 계좌의 available/frozen에 적용합니다.
+
+Freeze와 release는 같은 고객 계좌 안에서 available과 frozen 사이로 잔액을 옮깁니다. 계좌 총액이 바뀌지 않으므로 ledger entry는 만들지 않습니다. Settlement는 출발 계좌의 frozen 잔액을 차감하고 도착 계좌의 available 잔액을 늘리며, 두 계좌에 반대 부호 entry를 기록합니다.
+
+테스트는 각 계좌의 `available + frozen`이 해당 계좌의 entry 합과 같은지, clearing 계정을 포함한 전체 잔액 합이 0인지 확인합니다.
+
 ## 현재 코드의 관계 매핑
 
 `LedgerEntry.account`의 `@ManyToOne`은 여러 ledger 행이 하나의 계좌를 참조할 수 있다는 뜻입니다. `@JoinColumn(name = "account_id")`는 그 관계를 `ledger_entry` 테이블의 `account_id` 컬럼으로 저장하라고 지정합니다. `optional = false`와 `nullable = false`는 계좌 참조를 필수로 표현합니다.

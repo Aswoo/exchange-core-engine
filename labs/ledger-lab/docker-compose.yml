@@ -1,0 +1,16 @@
+# 학습용 MySQL. 다른 프로젝트의 3306과 겹치지 않게 3307을 쓴다.
+# 실행: docker compose up -d   종료: docker compose down -v
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: ledger-lab-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: lab
+      MYSQL_DATABASE: ledger
+    ports:
+      - "3307:3306"
+    command: --transaction-isolation=REPEATABLE-READ
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-plab"]
+      interval: 3s
+      retries: 20

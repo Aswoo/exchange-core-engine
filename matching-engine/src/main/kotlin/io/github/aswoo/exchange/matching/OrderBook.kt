@@ -3,6 +3,8 @@ package io.github.aswoo.exchange.matching
 import io.github.aswoo.exchange.common.Money
 import io.github.aswoo.exchange.common.Price
 import io.github.aswoo.exchange.common.Quantity
+import io.github.aswoo.exchange.common.notional
+import java.util.TreeMap
 
 enum class Side { BUY, SELL }
 
@@ -18,10 +20,55 @@ data class TradeEvent(
     val notional: Money,
 )
 
+/** 북에 쌓인 주문. 체결되면 [remaining]이 줄어든다. */
+private class RestingOrder(val id: Long, var remaining: Quantity)
+
+/**
+ * 마켓 하나의 오더북. 지정가 주문만 다룬다.
+ * 우선순위는 가격 우선, 같은 가격이면 접수 순서(= sequence 순서)다.
+ * 주문은 sequence 오름차순으로 접수된다고 가정한다(시퀀서의 책임, #5). 같은 가격 레벨은 FIFO 큐다.
+ */
 class OrderBook {
-    fun submit(order: Order): List<TradeEvent> = TODO("테스트를 먼저 통과시킬 구현")
+    // 매수는 비싼 가격이, 매도는 싼 가격이 앞에 오도록 정렬한다.
+    private val bids = TreeMap<Price, ArrayDeque<RestingOrder>>(compareByDescending { it })
+    private val asks = TreeMap<Price, ArrayDeque<RestingOrder>>()
 
-    fun bestBid(): Price? = TODO()
+    /** 주문을 접수한다. 교차하는 동안 체결하고, 남은 수량은 북에 쌓는다. */
+    fun submit(order: Order): List<TradeEvent> {
+        require(order.quantity.units > 0) { "수량은 0보다 커야 한다" }
+        val opposite = if (order.side == Side.BUY) asks else bids
+        val trades = ArrayList<TradeEvent>()
+        var remaining = order.quantity
 
-    fun bestAsk(): Price? = TODO()
+        while (remaining.units > 0) {
+            val level = opposite.firstEntry() ?: break
+            if (!crosses(order, level.key)) break
+
+            val queue = level.value
+            val maker = queue.first()
+            val fill = if (remaining < maker.remaining) remaining else maker.remaining
+
+            // 체결 가격은 maker 가격이고, 금액은 체결 한 건에서 한 번만 계산한다.
+            trades += TradeEvent(order.id, maker.id, level.key, fill, notional(level.key, fill))
+
+            remaining -= fill
+            maker.remaining -= fill
+            if (maker.remaining.units == 0L) queue.removeFirst()
+            if (queue.isEmpty()) opposite.remove(level.key)
+        }
+
+        if (remaining.units > 0) {
+            val own = if (order.side == Side.BUY) bids else asks
+            own.getOrPut(order.price) { ArrayDeque() }.addLast(RestingOrder(order.id, remaining))
+        }
+        return trades
+    }
+
+    fun bestBid(): Price? = if (bids.isEmpty()) null else bids.firstKey()
+
+    fun bestAsk(): Price? = if (asks.isEmpty()) null else asks.firstKey()
+
+    // 같은 가격도 체결된다(경계 포함).
+    private fun crosses(order: Order, makerPrice: Price): Boolean =
+        if (order.side == Side.BUY) order.price >= makerPrice else order.price <= makerPrice
 }

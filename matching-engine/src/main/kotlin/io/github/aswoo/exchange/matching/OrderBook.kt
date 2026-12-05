@@ -54,6 +54,8 @@ class OrderBook {
     /** 주문을 접수한다. 교차하는 동안 체결하고, 남은 수량은 북에 쌓는다. */
     fun submit(order: Order): List<TradeEvent> {
         require(order.quantity.units > 0) { "수량은 0보다 커야 한다" }
+        // 체결이 시작되기 전에 막아야 거부해도 상태가 바뀌지 않는다. 북 안의 id 충돌만 막고, 전체 기간의 유일성은 입구의 책임이다.
+        require(order.id !in resting) { "이미 북에 있는 주문 id다: ${order.id}" }
         val opposite = if (order.side == Side.BUY) asks else bids
         val trades = ArrayList<TradeEvent>()
         var remaining = order.quantity

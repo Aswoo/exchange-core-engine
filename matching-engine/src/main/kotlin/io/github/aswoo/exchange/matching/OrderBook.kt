@@ -20,6 +20,12 @@ data class TradeEvent(
     val notional: Money,
 )
 
+/** 북에 쌓인 주문 하나를 밖에서 볼 수 있게 복사한 값. */
+data class RestingOrderView(val id: Long, val price: Price, val remaining: Quantity)
+
+/** 호가창 전체의 복사본. 각 목록은 체결 우선순위 순서다(가격 우선, 같은 가격은 먼저 접수된 순). */
+data class BookSnapshot(val bids: List<RestingOrderView>, val asks: List<RestingOrderView>)
+
 /** 북에 쌓인 주문. 체결되면 [remaining]이 줄어든다. */
 private class RestingOrder(val id: Long, var remaining: Quantity)
 
@@ -63,6 +69,12 @@ class OrderBook {
         }
         return trades
     }
+
+    /** 호가창의 현재 상태를 우선순위 순서로 복사해 돌려준다. 테스트와 상태 해시(#7)용이다. */
+    fun snapshot(): BookSnapshot = BookSnapshot(view(bids), view(asks))
+
+    private fun view(side: TreeMap<Price, ArrayDeque<RestingOrder>>): List<RestingOrderView> =
+        side.flatMap { (price, queue) -> queue.map { RestingOrderView(it.id, price, it.remaining) } }
 
     fun bestBid(): Price? = if (bids.isEmpty()) null else bids.firstKey()
 

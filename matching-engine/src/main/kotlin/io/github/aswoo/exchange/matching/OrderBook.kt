@@ -35,8 +35,8 @@ sealed interface CancelResult {
     data object NotFound : CancelResult
 }
 
-/** 북에 쌓인 주문. 체결되면 [remaining]이 줄어든다. */
-private class RestingOrder(val id: Long, var remaining: Quantity)
+/** 북에 쌓인 주문. 체결되면 [remaining]이 줄어든다. 취소할 때 어느 줄에 있는지 찾으려고 [side]와 [price]를 들고 있다. */
+private class RestingOrder(val id: Long, val side: Side, val price: Price, var remaining: Quantity)
 
 /**
  * 마켓 하나의 오더북. 지정가 주문만 다룬다.
@@ -47,6 +47,9 @@ class OrderBook {
     // 매수는 비싼 가격이, 매도는 싼 가격이 앞에 오도록 정렬한다.
     private val bids = TreeMap<Price, ArrayDeque<RestingOrder>>(compareByDescending { it })
     private val asks = TreeMap<Price, ArrayDeque<RestingOrder>>()
+
+    // 주문 id → 북에 있는 주문. 취소가 줄을 처음부터 찾지 않게 한다. 체결로 소진되거나 취소되면 지운다.
+    private val resting = HashMap<Long, RestingOrder>()
 
     /** 주문을 접수한다. 교차하는 동안 체결하고, 남은 수량은 북에 쌓는다. */
     fun submit(order: Order): List<TradeEvent> {
@@ -68,19 +71,31 @@ class OrderBook {
 
             remaining -= fill
             maker.remaining -= fill
-            if (maker.remaining.units == 0L) queue.removeFirst()
+            if (maker.remaining.units == 0L) {
+                queue.removeFirst()
+                resting.remove(maker.id)
+            }
             if (queue.isEmpty()) opposite.remove(level.key)
         }
 
         if (remaining.units > 0) {
             val own = if (order.side == Side.BUY) bids else asks
-            own.getOrPut(order.price) { ArrayDeque() }.addLast(RestingOrder(order.id, remaining))
+            val rested = RestingOrder(order.id, order.side, order.price, remaining)
+            own.getOrPut(order.price) { ArrayDeque() }.addLast(rested)
+            resting[order.id] = rested
         }
         return trades
     }
 
     /** 주문 id로 북에 남은 잔량을 취소한다. */
-    fun cancel(orderId: Long): CancelResult = TODO("테스트를 먼저 통과시킬 구현")
+    fun cancel(orderId: Long): CancelResult {
+        val order = resting.remove(orderId) ?: return CancelResult.NotFound
+        val book = if (order.side == Side.BUY) bids else asks
+        val queue = book.getValue(order.price)
+        queue.remove(order) // 줄 안에서 이 주문만 빼므로 나머지 순서는 그대로다
+        if (queue.isEmpty()) book.remove(order.price)
+        return CancelResult.Cancelled(orderId, order.remaining)
+    }
 
     /** 호가창의 현재 상태를 우선순위 순서로 복사해 돌려준다. 테스트와 상태 해시(#7)용이다. */
     fun snapshot(): BookSnapshot = BookSnapshot(view(bids), view(asks))

@@ -75,7 +75,7 @@
 | 테스트 | JUnit 5, jqwik(속성 기반), Gatling |
 | 인프라 | Docker, Kubernetes(kind/minikube), CI, Prometheus, Grafana |
 
-## 저장소 구조 (예정, 아직 생성 전)
+## 저장소 구조 (목표. 생성된 모듈: common, matching-engine, sequencer, journal, gateway)
 
 ```text
 exchange-core-engine/
@@ -107,6 +107,16 @@ exchange-core-engine/
 ├── tests/                     # correctness, property, recovery, chaos
 └── benchmarks/                # JMH, Gatling 코드
 ```
+
+## 빌드
+
+JDK 21이 필요하다. Gradle은 wrapper를 쓴다.
+
+```sh
+./gradlew build   # 전 모듈 컴파일 + 테스트 (CI와 같은 명령)
+```
+
+`labs/ledger-lab`은 학습용 별도 프로젝트라 루트 빌드에 포함되지 않는다.
 
 ## 위키·문서 규칙
 
@@ -184,7 +194,7 @@ updated: YYYY-MM-DD
 
 | 단계 | 상태 |
 |---|---|
-| P0 수직 슬라이스 | ⬜ 시작 전 |
+| P0 수직 슬라이스 | 🟨 진행 중 (#1 골격, #2 ADR 완료 / 값 타입 구현 중) |
 | P1 매칭엔진 심화 | ⬜ |
 | P2 저널·복구 | ⬜ |
 | P3 Ledger·분산 | ⬜ |

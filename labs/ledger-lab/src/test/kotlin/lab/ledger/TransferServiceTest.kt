@@ -152,6 +152,37 @@ class TransferServiceTest @Autowired constructor(
     }
 
     @Test
+    fun `concurrent deposits to an existing clearing account keep the external balance exact`() {
+        // 정상 상태(외부 계정이 이미 있음)에서 잠금 전에 엔티티를 읽으면 오래된 값으로 계산해 잔고가 유실된다.
+        val externalBefore = accounts.findAll().single { it.isExternal }.availableBalance
+        val depositCount = 24
+        val customerIds = (1..depositCount).map { transfers.openAccount() }
+        val ready = CountDownLatch(depositCount)
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(depositCount)
+
+        try {
+            val futures = customerIds.map { accountId ->
+                executor.submit {
+                    ready.countDown()
+                    check(start.await(10, TimeUnit.SECONDS)) { "Timed out waiting to start deposits" }
+                    transfers.deposit(accountId, 1)
+                }
+            }
+            assertEquals(true, ready.await(10, TimeUnit.SECONDS))
+            start.countDown()
+            futures.forEach { it.get(30, TimeUnit.SECONDS) }
+        } finally {
+            executor.shutdownNow()
+        }
+
+        val external = accounts.findAll().single { it.isExternal }
+        assertEquals(externalBefore - depositCount, external.availableBalance)
+        customerIds.forEach { assertEquals(1L, balance(it)) }
+        assertEquals(0L, accounts.findAll().sumOf { it.availableBalance + it.frozenBalance })
+    }
+
+    @Test
     fun `settlement failure after entry write rolls back balances and entries`() {
         transfers.freeze(from.id!!, 300)
         val entryCountBefore = entries.count()

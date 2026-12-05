@@ -115,8 +115,11 @@ class TransferService(
         return if (leftId < rightId) low to high else high to low
     }
 
-    private fun externalAccount(): Account =
-        accounts.findByExternalRole(Account.EXTERNAL_ROLE) ?: accounts.save(Account.external())
+    private fun externalAccount(): Account {
+        accounts.ensureExternalAccount()
+        return accounts.findByExternalRole(Account.EXTERNAL_ROLE)
+            ?: error("External clearing account was not created")
+    }
 
     private fun requireCustomerAccount(account: Account) {
         if (account.isExternal) throw InvalidTransferException("External accounts cannot be used as customer accounts")

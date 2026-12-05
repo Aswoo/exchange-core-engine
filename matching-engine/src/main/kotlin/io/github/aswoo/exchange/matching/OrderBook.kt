@@ -26,6 +26,15 @@ data class RestingOrderView(val id: Long, val price: Price, val remaining: Quant
 /** 호가창 전체의 복사본. 각 목록은 체결 우선순위 순서다(가격 우선, 같은 가격은 먼저 접수된 순). */
 data class BookSnapshot(val bids: List<RestingOrderView>, val asks: List<RestingOrderView>)
 
+/** 취소 결과. 없는 주문의 취소는 버그가 아니라 정상적으로 일어나는 일이라 예외가 아니라 값으로 돌려준다. */
+sealed interface CancelResult {
+    /** 북에 남아 있던 [canceledQuantity]만큼 취소됐다. */
+    data class Cancelled(val orderId: Long, val canceledQuantity: Quantity) : CancelResult
+
+    /** 북에 없는 주문이다(없는 id, 이미 체결 또는 취소됨). 상태는 바뀌지 않는다. */
+    data object NotFound : CancelResult
+}
+
 /** 북에 쌓인 주문. 체결되면 [remaining]이 줄어든다. */
 private class RestingOrder(val id: Long, var remaining: Quantity)
 
@@ -69,6 +78,9 @@ class OrderBook {
         }
         return trades
     }
+
+    /** 주문 id로 북에 남은 잔량을 취소한다. */
+    fun cancel(orderId: Long): CancelResult = TODO("테스트를 먼저 통과시킬 구현")
 
     /** 호가창의 현재 상태를 우선순위 순서로 복사해 돌려준다. 테스트와 상태 해시(#7)용이다. */
     fun snapshot(): BookSnapshot = BookSnapshot(view(bids), view(asks))

@@ -39,8 +39,8 @@ class TransferService(
     @Transactional
     fun deposit(accountId: Long, amount: Long) {
         requirePositiveAmount(amount)
-        val external = externalAccount()
-        val (customer, lockedExternal) = lockPair(accountId, external.id!!)
+        val externalId = externalAccountId()
+        val (customer, lockedExternal) = lockPair(accountId, externalId)
         requireCustomerAccount(customer)
 
         val newCustomerBalance = Math.addExact(customer.availableBalance, amount)
@@ -115,8 +115,15 @@ class TransferService(
         return if (leftId < rightId) low to high else high to low
     }
 
-    private fun externalAccount(): Account =
-        accounts.findByExternalRole(Account.EXTERNAL_ROLE) ?: accounts.save(Account.external())
+    private fun externalAccountId(): Long {
+        // Read only the ID so the later FOR UPDATE query loads a fresh, locked entity.
+        accounts.findIdByExternalRole(Account.EXTERNAL_ROLE)?.let { return it }
+
+        // The common path is read-only. Only concurrent first creation reaches the upsert.
+        accounts.ensureExternalAccount()
+        return accounts.findIdByExternalRole(Account.EXTERNAL_ROLE)
+            ?: error("External clearing account was not created")
+    }
 
     private fun requireCustomerAccount(account: Account) {
         if (account.isExternal) throw InvalidTransferException("External accounts cannot be used as customer accounts")

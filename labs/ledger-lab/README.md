@@ -141,8 +141,19 @@ Ledger 사전 학습용 실습 모듈. 본 프로젝트의 모듈이 아니며 �
 
 - `docker compose up -d`로 MySQL 8.0(InnoDB)을 띄운다(포트 3307, 파일: `docker-compose.yml`).
 - 동시성 실험은 **H2로 하지 않는다.** H2 결과는 인정하지 않는다. 기존 테스트는 H2 그대로 통과해야 한다.
-- 실험용 설정·테스트를 기존 테스트와 분리한다(프로필, 태그, 별도 Gradle 태스크 중 방법은 직접 결정). `./gradlew test`는 Docker 없이도 통과해야 한다.
+- 실험 전용 `mysql-experiment` 태그와 `mysqlExperimentTest` 태스크를 사용한다. `./gradlew test`는 태그를 제외하므로 Docker 없이도 통과해야 한다.
 - 실험 코드는 `TransferService`를 오염시키지 않는다(깨지는 버전은 실험 전용 클래스에만 둔다).
+
+실행:
+
+```sh
+cd labs/ledger-lab
+./gradlew test
+docker compose up -d
+./gradlew mysqlExperimentTest
+```
+
+실험 기본값은 스레드 100개, Hikari 최대 풀 120개, 측정 3회, 시드 13013이다. `LEDGER_MYSQL_URL`, `LEDGER_MYSQL_USER`, `LEDGER_MYSQL_PASSWORD`, `LEDGER_MYSQL_POOL_SIZE`, `LEDGER_EXPERIMENT_THREADS`, `LEDGER_EXPERIMENT_TRIALS`, `LEDGER_EXPERIMENT_SEED`로 바꿀 수 있다.
 
 ### 실험 A: 깨뜨리기 (필수)
 

@@ -29,6 +29,12 @@ class ReferenceBook {
         return trades
     }
 
+    fun cancel(orderId: Long): CancelResult {
+        val order = resting.find { it.id == orderId } ?: return CancelResult.NotFound
+        resting.remove(order)
+        return CancelResult.Cancelled(orderId, order.remaining)
+    }
+
     fun snapshot(): BookSnapshot = BookSnapshot(side(Side.BUY), side(Side.SELL))
 
     // 가격 우선, 같은 가격은 sequence가 작은 순. 매수는 비싼 가격이, 매도는 싼 가격이 먼저다.

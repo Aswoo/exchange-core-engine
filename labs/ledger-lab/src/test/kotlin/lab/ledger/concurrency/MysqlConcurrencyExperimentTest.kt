@@ -407,7 +407,7 @@ class MysqlConcurrencyExperimentTest {
     private enum class DebitStrategy(val label: String) {
         CONDITIONAL("conditional UPDATE"),
         PESSIMISTIC("PESSIMISTIC_WRITE"),
-        OPTIMISTIC("@Version + retry"),
+        OPTIMISTIC("SQL version-column check + retry"),
     }
 
     companion object {

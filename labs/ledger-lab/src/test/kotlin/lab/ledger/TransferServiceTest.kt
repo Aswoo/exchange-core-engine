@@ -13,6 +13,9 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @SpringBootTest
 class TransferServiceTest @Autowired constructor(
@@ -104,6 +107,48 @@ class TransferServiceTest @Autowired constructor(
         assertEquals(250, balance(to.id!!))
         assertEquals(-1_250, balance(externalId))
         assertEquals(entryCountBefore, entries.count())
+    }
+
+    @Test
+    fun `deposit does not execute external account upsert when clearing account exists`() {
+        Mockito.clearInvocations(accounts)
+
+        transfers.deposit(from.id!!, 10)
+
+        Mockito.verify(accounts, Mockito.never()).ensureExternalAccount()
+    }
+
+    @Test
+    fun `concurrent first deposits create one clearing account and balanced entries`() {
+        entries.deleteAll()
+        accounts.deleteAll()
+        val depositCount = 24
+        val customerIds = (1..depositCount).map { transfers.openAccount() }
+        val ready = CountDownLatch(depositCount)
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(depositCount)
+
+        try {
+            val futures = customerIds.map { accountId ->
+                executor.submit {
+                    ready.countDown()
+                    check(start.await(10, TimeUnit.SECONDS)) { "Timed out waiting to start deposits" }
+                    transfers.deposit(accountId, 1)
+                }
+            }
+            assertEquals(true, ready.await(10, TimeUnit.SECONDS))
+            start.countDown()
+            futures.forEach { it.get(30, TimeUnit.SECONDS) }
+        } finally {
+            executor.shutdownNow()
+        }
+
+        val external = accounts.findAll().single { it.isExternal }
+        assertEquals(-depositCount.toLong(), external.availableBalance)
+        customerIds.forEach { assertEquals(1L, balance(it)) }
+        assertEquals(depositCount * 2L, entries.count())
+        assertEquals(0L, entries.findAll().sumOf { it.amount })
+        assertEquals(0L, accounts.findAll().sumOf { it.availableBalance + it.frozenBalance })
     }
 
     @Test

@@ -15,6 +15,9 @@ interface AccountRepository : JpaRepository<Account, Long> {
 
     fun findByExternalRole(externalRole: String): Account?
 
+    @Query("select account.id from Account account where account.externalRole = :externalRole")
+    fun findIdByExternalRole(@Param("externalRole") externalRole: String): Long?
+
     @Modifying
     @Transactional
     @Query(

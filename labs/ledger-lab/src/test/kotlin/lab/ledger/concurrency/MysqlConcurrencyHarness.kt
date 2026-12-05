@@ -101,13 +101,6 @@ internal class MysqlConcurrencyHarness : AutoCloseable {
         }
     }
 
-    fun externalBalance(): Long? = dataSource.connection.use { connection ->
-        connection.createStatement().use { statement ->
-            statement.executeQuery("select balance from lab13_external_account where role = 'DEPOSIT_CLEARING'")
-                .use { result -> if (result.next()) result.getLong(1) else null }
-        }
-    }
-
     fun externalBalanceSum(): Long = dataSource.connection.use { connection ->
         connection.createStatement().use { statement ->
             statement.executeQuery("select coalesce(sum(balance), 0) from lab13_external_account").use { result ->
@@ -123,13 +116,6 @@ internal class MysqlConcurrencyHarness : AutoCloseable {
                 result.next()
                 result.getLong(1)
             }
-        }
-    }
-
-    fun externalAccountId(): Long? = dataSource.connection.use { connection ->
-        connection.createStatement().use { statement ->
-            statement.executeQuery("select id from lab13_external_account where role = 'DEPOSIT_CLEARING'")
-                .use { result -> if (result.next()) result.getLong(1) else null }
         }
     }
 

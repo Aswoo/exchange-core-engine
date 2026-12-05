@@ -4,9 +4,10 @@ import io.github.aswoo.exchange.common.Price
 import io.github.aswoo.exchange.common.Quantity
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
-/** 명세 #4의 1~4: 취소 후 사라짐, 이후 체결 안 됨, 중간 취소 시 순서 유지, 레벨 제거. */
+/** 명세 #4: 취소 후 사라짐, 부분체결 후 취소, 실패 취소(상태 불변), 중복 id 거부. */
 class OrderBookCancelTest {
     private fun price(units: Long) = Price(units, 0)
     private fun qty(units: Long) = Quantity(units, 0)
@@ -96,5 +97,81 @@ class OrderBookCancelTest {
 
         assertEquals(price(99), book.bestBid())
         assertEquals(listOf(2L), book.bidIds())
+    }
+
+    // 5. 부분체결된 주문을 취소하면 남은 잔량만 취소되고, 이미 발생한 체결은 그대로다
+    @Test
+    fun `부분체결된 주문을 취소하면 남은 잔량만 취소된다`() {
+        val book = OrderBook()
+        book.submit(order(1, Side.SELL, 100, 5))
+        val trades = book.submit(order(10, Side.BUY, 100, 2)) // 1번이 2개 체결되고 3개가 남는다
+
+        val result = book.cancel(1)
+
+        assertEquals(CancelResult.Cancelled(1, qty(3)), result)
+        assertEquals(qty(2), trades.single().quantity) // 이미 일어난 체결은 그대로다
+        assertEquals(emptyList(), book.snapshot().asks)
+    }
+
+    // 6~8. 실패 취소는 결과로 표현하고 상태를 바꾸지 않는다
+    @Test
+    fun `이미 완전체결된 주문을 취소하면 실패 결과이고 상태가 바뀌지 않는다`() {
+        val book = OrderBook()
+        book.submit(order(1, Side.SELL, 100, 2))
+        book.submit(order(2, Side.SELL, 101, 1))
+        book.submit(order(10, Side.BUY, 100, 2)) // 1번이 모두 체결된다
+        val before = book.snapshot()
+
+        assertEquals(CancelResult.NotFound, book.cancel(1))
+        assertEquals(before, book.snapshot())
+    }
+
+    @Test
+    fun `존재하지 않는 id를 취소하면 실패 결과이고 상태가 바뀌지 않는다`() {
+        val book = OrderBook()
+        book.submit(order(1, Side.SELL, 100, 2))
+        val before = book.snapshot()
+
+        assertEquals(CancelResult.NotFound, book.cancel(999))
+        assertEquals(before, book.snapshot())
+    }
+
+    @Test
+    fun `같은 주문을 두 번 취소하면 두 번째는 실패 결과다`() {
+        val book = OrderBook()
+        book.submit(order(1, Side.SELL, 100, 2))
+        book.submit(order(2, Side.SELL, 101, 1))
+
+        assertEquals(CancelResult.Cancelled(1, qty(2)), book.cancel(1))
+        val afterFirst = book.snapshot()
+
+        assertEquals(CancelResult.NotFound, book.cancel(1))
+        assertEquals(afterFirst, book.snapshot())
+    }
+
+    // 9. 북에 이미 있는 id로 접수하면 거부되고 상태가 바뀌지 않는다
+    @Test
+    fun `북에 이미 있는 id로 접수하면 거부되고 상태가 바뀌지 않는다`() {
+        val book = OrderBook()
+        book.submit(order(1, Side.SELL, 100, 2))
+        val before = book.snapshot()
+
+        // 가격이 교차하는 주문이어도, 거부는 체결이 일어나기 전에 일어나야 한다.
+        assertFailsWith<IllegalArgumentException> { book.submit(order(1, Side.BUY, 105, 1)) }
+
+        assertEquals(before, book.snapshot())
+    }
+
+    @Test
+    fun `취소나 체결로 북에서 사라진 id는 다시 쓸 수 있다`() {
+        // 정책: 엔진은 북 안에서의 id 충돌만 막는다. 전체 기간의 id 유일성은 시퀀서·게이트웨이가 보장한다고 가정한다.
+        val book = OrderBook()
+        book.submit(order(1, Side.SELL, 100, 2))
+        book.cancel(1)
+
+        book.submit(order(1, Side.SELL, 101, 1))
+
+        assertEquals(listOf(1L), book.snapshot().asks.map { it.id })
+        assertEquals(price(101), book.bestAsk())
     }
 }

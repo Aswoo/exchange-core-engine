@@ -19,8 +19,7 @@ class Engine : AutoCloseable {
     private val gate = Any()
     private var closed = false
 
-    // 데몬 스레드: close()를 잊어도 JVM이 종료를 막히지 않는다. 대신 정상 종료는 close()로 해야 접수분이 모두 처리된다.
-    private val thread = Thread(::loop, "engine").apply { isDaemon = true; start() }
+    private val thread = Thread(::loop, "engine").apply { start() }
 
     /** 요청을 줄 세운다. 결과는 순번과 함께 Future로 온다. 닫힌 뒤에는 거부한다. */
     fun submit(request: Request): CompletableFuture<Sequenced<Outcome>> {

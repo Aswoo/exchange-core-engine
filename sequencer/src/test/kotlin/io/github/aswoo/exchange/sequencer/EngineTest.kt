@@ -189,4 +189,67 @@ class EngineTest {
             assertEquals(3L, missing.sequence)
         }
     }
+
+    // 11. 종료와 제출이 동시에 일어나도 접수된 요청은 반드시 끝난다(영영 기다리는 Future가 없다)
+    @Test
+    fun `종료와 제출이 동시에 일어나도 접수된 요청은 모두 완료된다`() {
+        repeat(300) {
+            val engine = Engine()
+            val accepted = java.util.concurrent.ConcurrentLinkedQueue<CompletableFuture<Sequenced<Outcome>>>()
+            val workers = (1..4).map { t ->
+                thread {
+                    var id = t * 100_000L
+                    while (true) {
+                        try {
+                            accepted += engine.submit(restingOrder(++id))
+                        } catch (e: IllegalStateException) {
+                            return@thread // 닫혔다
+                        }
+                    }
+                }
+            }
+            Thread.sleep(1)
+            engine.close()
+            workers.forEach { it.join() }
+            accepted.forEach { it.get(5, java.util.concurrent.TimeUnit.SECONDS) } // 시간 초과면 접수만 되고 처리되지 않은 요청이다
+        }
+    }
+
+    // 12. 예상 못 한 오류(곱셈 오버플로)가 나면 그 요청은 실패로 알리고, 엔진은 멈추며 남은 요청도 영영 기다리지 않는다
+    @Test
+    fun `예상 못 한 오류가 나면 엔진이 멈추고 대기 중인 요청이 모두 실패로 끝난다`() {
+        val engine = Engine()
+        val huge = Long.MAX_VALUE
+        engine.submit(submit(1, Side.SELL, huge, 2))
+        val boom = engine.submit(submit(2, Side.BUY, huge, 2)) // 금액 계산에서 오버플로
+        val after = (3L..50L).map { runCatching { engine.submit(restingOrder(it)) } }
+        engine.close()
+
+        assertTrue(boom.isCompletedExceptionally)
+        after.forEach { result ->
+            // 제출이 거부됐거나(이미 닫힘), 큐에 들어갔다면 실패로 끝나야 한다
+            result.fold({ assertTrue(it.isCompletedExceptionally) }, { assertTrue(it is IllegalStateException) })
+        }
+        assertFailsWith<IllegalStateException> { engine.submit(restingOrder(100)) }
+    }
+
+    // 13. 취소가 섞인 동시 실행도 재생하면 결과와 최종 호가창이 같다
+    @Test
+    fun `취소가 섞인 동시 실행도 재생하면 같은 결과가 나온다`() {
+        val engine = Engine()
+        val runs = concurrentRun(engine, 4, 500) { id, random ->
+            if (random.nextInt(100) < 20) Request.Cancel((id / 10_000) * 10_000L + 1 + random.nextInt(500))
+            else crossing(id, random)
+        }
+        val finalBook = (engine.submit(Request.Snapshot).get().value as Outcome.Book).snapshot
+        engine.close()
+
+        val original = runs.flatten().map { it.second.get() }.sortedBy { it.sequence }
+        val (replayed, replayedBook) = replay(engine.requestLog().filter { it.value !is Request.Snapshot })
+
+        assertEquals(original, replayed)
+        assertEquals(finalBook, replayedBook)
+        val cancels = original.count { (it.value as? Outcome.Canceled)?.result is CancelResult.Cancelled }
+        assertTrue(cancels > 20, "성공한 취소가 $cancels 건뿐이라 약한 테스트다")
+    }
 }

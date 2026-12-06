@@ -35,8 +35,16 @@ data class Sequenced<out T>(val sequence: Long, val value: T)
  */
 class Processor {
     private val book = OrderBook()
+    private var lastSequence = 0L
 
-    fun apply(sequence: Long, request: Request): Outcome = try {
+    /** 순번은 1씩 이어져야 한다. 어긋나면 순서가 뒤집힌 것이라 거부가 아니라 오류다(엔진이 멈춘다). */
+    fun apply(sequence: Long, request: Request): Outcome {
+        check(sequence == lastSequence + 1) { "순번이 이어지지 않는다: 직전 $lastSequence, 이번 $sequence" }
+        lastSequence = sequence
+        return applyToBook(sequence, request)
+    }
+
+    private fun applyToBook(sequence: Long, request: Request): Outcome = try {
         when (request) {
             is Request.Submit ->
                 Outcome.Trades(book.submit(Order(request.id, request.side, request.price, request.quantity, sequence)))

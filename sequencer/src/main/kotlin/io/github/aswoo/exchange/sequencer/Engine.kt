@@ -19,6 +19,11 @@ class Engine : AutoCloseable {
     private val gate = Any()
     private var closed = false
 
+    /** 엔진이 예상 못 한 오류로 멈췄다면 그 원인. 정상이면 null이다. */
+    @Volatile
+    var failure: Throwable? = null
+        private set
+
     private val thread = Thread(::loop, "engine").apply { start() }
 
     /** 요청을 줄 세운다. 결과는 순번과 함께 Future로 온다. 닫힌 뒤에는 거부한다. */
@@ -59,6 +64,7 @@ class Engine : AutoCloseable {
                 envelope.reply.complete(Sequenced(sequence, processor.apply(sequence, request)))
             } catch (t: Throwable) {
                 // 예상 못 한 오류는 상태를 믿을 수 없다. 이 요청을 실패 처리하고 루프를 멈춘다.
+                failure = t
                 envelope.reply.completeExceptionally(t)
                 synchronized(gate) { closed = true }
                 generateSequence { queue.poll() }.forEach { it.reply.completeExceptionally(t) }

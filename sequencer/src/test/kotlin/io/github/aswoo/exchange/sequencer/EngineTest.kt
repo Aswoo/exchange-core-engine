@@ -80,6 +80,8 @@ class EngineTest {
         val runs = concurrentRun(engine, 4, 500) { id, _ -> restingOrder(id) }
         engine.close()
 
+        // 처리기가 순번이 1씩 이어지는지 검사한다. 순서가 뒤집히면 엔진이 멈추고 Future가 실패한다.
+        assertEquals(null, engine.failure)
         runs.forEach { run ->
             val sequences = run.map { it.second.get().sequence }
             assertEquals(sequences.sorted(), sequences, "한 스레드가 먼저 넣은 요청이 더 작은 순번을 받아야 한다")
@@ -226,6 +228,7 @@ class EngineTest {
         engine.close()
 
         assertTrue(boom.isCompletedExceptionally)
+        assertTrue(engine.failure is ArithmeticException, "멈춘 이유를 조회할 수 있어야 한다: ${engine.failure}")
         after.forEach { result ->
             // 제출이 거부됐거나(이미 닫힘), 큐에 들어갔다면 실패로 끝나야 한다
             result.fold({ assertTrue(it.isCompletedExceptionally) }, { assertTrue(it is IllegalStateException) })
@@ -251,5 +254,15 @@ class EngineTest {
         assertEquals(finalBook, replayedBook)
         val cancels = original.count { (it.value as? Outcome.Canceled)?.result is CancelResult.Cancelled }
         assertTrue(cancels > 20, "성공한 취소가 $cancels 건뿐이라 약한 테스트다")
+    }
+
+    // 3의 보강. 처리기는 순번이 1씩 이어지지 않으면 거부가 아니라 오류로 멈춘다
+    @Test
+    fun `처리기는 순번이 이어지지 않으면 오류를 던진다`() {
+        val processor = Processor()
+        assertFailsWith<IllegalStateException> { processor.apply(2, Request.Snapshot) }
+        processor.apply(1, Request.Snapshot)
+        assertFailsWith<IllegalStateException> { processor.apply(1, Request.Snapshot) }
+        processor.apply(2, Request.Snapshot)
     }
 }

@@ -156,7 +156,7 @@ class EngineTest {
     @Test
     fun `엔진 소스에 시계와 난수가 없다`() {
         val forbidden = listOf("currentTimeMillis", "nanoTime", "Random", "UUID", "Instant.now", "LocalDateTime.now")
-        val sources = listOf("src/main/kotlin", "../matching-engine/src/main/kotlin")
+        val sources = listOf("src/main/kotlin", "../matching-engine/src/main/kotlin", "../journal/src/main/kotlin")
             .flatMap { File(it).walkTopDown().filter { f -> f.extension == "kt" }.toList() }
         assertTrue(sources.isNotEmpty(), "소스를 찾지 못했다. 작업 디렉터리를 확인하라")
         for (file in sources) {

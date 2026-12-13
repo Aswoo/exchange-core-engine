@@ -80,6 +80,12 @@ class Engine private constructor(
         return processor.snapshot()
     }
 
+    /** 닫힌 뒤의 최종 상태 해시(복구된 요청 포함). 호가창과 마지막으로 처리한 순번을 함께 본다. */
+    fun finalStateHash(): String {
+        check(!thread.isAlive) { "엔진이 닫힌 뒤에 읽어야 한다" }
+        return stateHash(log.size.toLong(), processor.snapshot())
+    }
+
     private fun loop() {
         var sequence = log.size.toLong()
         while (true) {
